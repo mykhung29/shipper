@@ -23,6 +23,8 @@ var _hint_box := PanelContainer.new()
 var _toasts := VBoxContainer.new()
 var _phone_button: Button
 var _map_panel: Control
+var _map_note := UiKit.wrapped("", 14)
+var _unpin: Button
 var _menu: Control
 var _menu_box := VBoxContainer.new()
 var _menu_builder: Callable
@@ -62,13 +64,18 @@ func setup(p: Player) -> void:
 	_map_panel = _overlay()
 	var map_box := PanelContainer.new()
 	var map_col := VBoxContainer.new()
-	map_col.add_child(CityMap.new(2.95, true))
-	map_col.add_child(UiKit.label("▲ mũi tên xanh: bạn     ● cam: lấy hàng     ● đỏ: giao hàng     xe xanh dương: chỗ đậu xe     [M] hoặc bấm chuột: đóng", 14))
+	map_col.add_child(CityMap.new(2.85, true))
+	var foot := HBoxContainer.new()
+	_map_note.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	foot.add_child(_map_note)
+	_unpin = UiKit.button("Hủy dẫn đường", func() -> void: Gps.pin = {}, UiKit.RED)
+	foot.add_child(_unpin)
+	foot.add_child(UiKit.button("Đóng [M]", toggle_map, UiKit.SOFT))
+	map_col.add_child(foot)
 	map_box.add_child(map_col)
 	_map_panel.get_child(0).add_child(map_box)
 	_map_panel.gui_input.connect(_map_clicked)
 	_map_panel.get_child(0).mouse_filter = Control.MOUSE_FILTER_IGNORE
-	map_box.gui_input.connect(_map_clicked)
 	map_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	_shop_panel = _overlay()
@@ -114,10 +121,11 @@ func _build_trip() -> void:
 
 func _update_trip() -> void:
 	var o := Orders.current()
-	_trip.visible = not o.is_empty()
-	if o.is_empty():
+	_trip.visible = not o.is_empty() or not Gps.pin.is_empty()
+	if o.is_empty() and Gps.pin.is_empty():
 		return
-	var texts := ["%s · %s" % [Orders.SERVICES[Orders.service_of(o)], o.code], Orders.status(o), "GPS: " + Gps.say(Gps.current(), player.facing), "Giờ hẹn: " + Phone.timing(o)]
+	var texts: Array = ["GPS theo bản đồ", "Tới " + Gps.pin.name, Gps.say(Gps.current(), player.facing),
+		"Mở bản đồ để đổi hoặc hủy" if o.is_empty() else "Đơn %s đang chờ: %s" % [o.code, Phone.timing(o)]] if Gps.pin else ["%s · %s" % [Orders.SERVICES[Orders.service_of(o)], o.code], Orders.status(o), "GPS: " + Gps.say(Gps.current(), player.facing), "Giờ hẹn: " + Phone.timing(o)]
 	for i in 4:
 		if _trip_lines[i].text != texts[i]:
 			_trip_lines[i].text = texts[i]
@@ -209,6 +217,12 @@ func _process(_delta: float) -> void:
 	_place.text = ("đường %s\n" % street if street else "") + Game.layout.district_at(Game.player_pos)
 	if Game.riding == "" and Game.vehicles.has(Game.last_vehicle):
 		_place.text += "\n" + Game.where_is(Game.last_vehicle).replace("Đang đậu: ", "Xe đậu: ").replace("cách bạn ", "")
+	if Gps.pin and Game.player_pos.distance_to(Gps.pin.pos) < CityMap.ARRIVED:
+		show_toast("Đã tới %s." % Gps.pin.name, "good")
+		Sfx.play("notify")
+		Gps.pin = {}
+	_unpin.visible = not Gps.pin.is_empty()
+	_map_note.text = "Đang dẫn tới %s · %s" % [Gps.pin.name, Gps.meters(Gps.length(Gps.current()))] if Gps.pin else "Bấm vào địa điểm bất kỳ để GPS dẫn đường tới đó.   ● cam: lấy hàng   ● đỏ: giao hàng"
 	_update_trip()
 	_hint.text = player.hint()
 	_hint_box.visible = _hint.text != "" and not Game.modal
@@ -264,7 +278,7 @@ func close_shop() -> void:
 	Game.modal = false
 
 
-## Bấm bản đồ nhỏ để mở, bấm bất cứ đâu để đóng bản đồ lớn.
+## Bấm bản đồ nhỏ để mở, bấm ra ngoài khung để đóng bản đồ lớn.
 func _map_clicked(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		toggle_map()
@@ -383,7 +397,7 @@ func _talk_menu(npc: Dictionary) -> Dictionary:
 
 func _pause_menu() -> Dictionary:
 	return {
-		title = "Tạm nghỉ", text = "WASD / phím mũi tên: di chuyển theo hướng màn hình\nChạy xe: giữ một phím là bám theo đường, hai phím để tấp lề\nE: tương tác     F: lên / xuống xe\nY / N: nhận / từ chối đơn vừa báo\nTab: điện thoại     B: shop     M: bản đồ\nLăn chuột: zoom     Esc: đóng",
+		title = "Tạm nghỉ", text = "Đi bộ: WASD / phím mũi tên theo hướng màn hình\nChạy xe: W ga tới theo đầu xe, S thắng rồi lùi, A / D quẹo trái / phải\nE: tương tác     F: lên / xuống xe\nY / N: nhận / từ chối đơn vừa báo\nTab: điện thoại     B: shop     M: bản đồ\nBấm vào bản đồ lớn: chỉ đường tới chỗ đó\nLăn chuột: zoom     Esc: đóng",
 		options = [
 			["Lưu game", true, func() -> void:
 				if Game.save_game():
@@ -463,6 +477,7 @@ func _vehicle_menu(b: CityLayout.Building, id: String) -> Dictionary:
 			Game.changed.emit()
 			Game.vehicles_changed.emit()])
 	options.append(["Gọi xe về trước tiệm (miễn phí)", id != Game.riding, func() -> void:
+		state.angle = 0.0
 		state.pos = Game.layout.parking_spot(b.door, Game.vehicles.values().filter(func(v: Dictionary) -> bool: return v != state))
 		Game.vehicles_changed.emit()])
 	options.append(["Quay lại", true, func() -> void: open_menu(_garage_menu.bind(b))])

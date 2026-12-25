@@ -167,6 +167,7 @@ func _card(o: Dictionary) -> Control:
 		foot.add_child(UiKit.button("Hủy", Orders.cancel.bind(o.id), UiKit.RED))
 		var b := UiKit.button("Đang dẫn đường" if guided else "Dẫn đường", func() -> void:
 			Orders.focus = o.id
+			Gps.pin = {}
 			Orders.changed.emit())
 		b.disabled = guided
 		foot.add_child(b)

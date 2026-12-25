@@ -4,7 +4,7 @@ extends Node
 ## Chụp màn hình (bỏ --headless):  ... -- --part=shots --shots=<thư mục>
 
 ## Số bước mỗi phần; script lỗi giữa chừng sẽ làm thiếu bước
-const EXPECTED := {"logic": 61, "world": 33, "traffic": 13, "crowd": 10, "police": 7, "shots": 0, "appshots": 0, "shopshots": 0, "petshots": 0}
+const EXPECTED := {"logic": 61, "world": 42, "traffic": 13, "crowd": 10, "police": 7, "shots": 0, "appshots": 0, "shopshots": 0, "petshots": 0, "mapshots": 0}
 var _fails := 0
 var _count := 0
 var _world: World
@@ -49,6 +49,7 @@ func _ready() -> void:
 			"appshots": await _app_shots(dir)
 			"shopshots": await _shop_shots(dir)
 			"petshots": await _pet_shots(dir)
+			"mapshots": await _map_shots(dir)
 		_world.queue_free()
 		await _frames(2)
 	if FileAccess.file_exists(Game.save_path):
@@ -411,19 +412,50 @@ func _test_world() -> void:
 	await _frames(2)
 	p.toggle_mount()
 	check(Game.riding == "bike", "lên xe đạp")
-	await _hold(["left"], 60)
+	await _hold(["up"], 60)
 	check(p.velocity.length() > Game.WALK_SPEED, "xe đạp nhanh hơn đi bộ")
 	p.toggle_mount()
 	check(Game.riding == "" and Game.vehicles.bike.pos.distance_to(p.global_position) < 1, "xe đậu ở chỗ xuống xe")
 	p.global_position = Game.layout.home.door
 	await _hold(["up", "right"], 60)
 	check(p.global_position.y > Game.layout.home.tiles.end.y * 16, "không đi xuyên tường")
-	# giữ một phím thì xe bám theo con đường, không lệch ngang
+	# chạy xe: W theo đầu xe, thả lái thì xe tự song song với đường
 	p.global_position = Game.vehicles.bike.pos
 	p.toggle_mount()
 	p.global_position = Game.layout.crossing(Vector2i(1, 1)) + Vector2(60, 16)
+	p.facing = Vector2.RIGHT.rotated(0.3)
+	await _hold(["up"], 60)
+	check(absf(p.facing.angle()) < 0.01 and p.velocity.x > 60 and Game.layout.is_road(Vector2i(p.global_position / 16)), "đầu xe hơi lệch thì tự thẳng lại theo đường")
+	var flips := 0
+	var free := Game.layout.crossing(Vector2i(4, 5))
+	for k in 16:
+		p.global_position = free
+		p.velocity = Vector2.ZERO
+		p.facing = Vector2.from_angle(k * TAU / 16)
+		var nose := p.facing
+		await _hold(["up"], 12)
+		flips += int(p.facing.dot(nose) < 0.8 or (p.global_position - free).dot(nose) < 3.0)
+	check(flips == 0, "đầu xe hướng nào bấm W cũng đi tới, không quay đầu (%d)" % flips)
+	var swung: Array[float] = []
+	for key: String in ["left", "right"]:
+		p.global_position = free
+		p.velocity = Vector2(100, 0)
+		p.facing = Vector2.RIGHT
+		await _hold(["up", key], 24)
+		swung.append(p.facing.angle())
+	check(swung[0] < -0.8 and swung[1] > 0.8, "A quẹo trái, D quẹo phải (%.1f, %.1f)" % swung)
+	p.global_position = free
+	p.velocity = Vector2(100, 0)
+	p.facing = Vector2.RIGHT
+	await _hold(["down"], 10)
+	var slowed := p.velocity.x
 	await _hold(["down"], 60)
-	check(absf(p.global_position.y - Game.layout.crossing(Vector2i(1, 1)).y - 16) < 1 and p.velocity.x > 60, "giữ một phím thì xe chạy dọc theo đường")
+	check(slowed < 60.0 and p.velocity.x < -30.0 and p.facing == Vector2.RIGHT, "S thắng lại rồi lùi, đầu xe giữ nguyên")
+	p.facing = Vector2.DOWN
+	await _frames(2)
+	p.toggle_mount()
+	p.toggle_mount()
+	check(p.facing.dot(Vector2.DOWN) > 0.99, "xuống xe rồi lên lại, đầu xe vẫn hướng cũ")
 	p.toggle_mount()
 	for turn: Array in [[MOUSE_BUTTON_WHEEL_DOWN, 1.0], [MOUSE_BUTTON_WHEEL_UP, 4.0]]:
 		for i in 6:
@@ -443,8 +475,9 @@ func _test_world() -> void:
 	while Signals.state(lit, Vector2i.RIGHT) != Signals.RED or Signals.left(lit, Vector2i.RIGHT) < 8:
 		Signals.time += 0.5
 	p.global_position = Game.layout.crossing(lit) + Vector2(-180, 16)
+	p.facing = Vector2.RIGHT
 	var rep := Game.reputation
-	await _hold(["down"], 100)
+	await _hold(["up"], 100)
 	check(_world.traffic.ran_red == 1 and Game.reputation < rep, "vượt đèn đỏ bị nhắc và giảm uy tín")
 	p.toggle_mount()
 	# lỗ nhìn xuyên nhà chỉ mở khi người chơi bị che: ngoài đường lớn thì không, sau dãy nhà thì có
@@ -502,24 +535,20 @@ func _test_world() -> void:
 	wall.fwd = Vector2.RIGHT
 	p.toggle_mount()
 	p.global_position = wall.pos - Vector2(120, 0)
-	await _hold(["down"], 150)
+	p.facing = Vector2.RIGHT
+	await _hold(["up"], 150)
 	check(t.bumps > 0 and p.global_position.x < wall.pos.x - wall.hl, "tông vào đuôi xe buýt thì bị chặn lại")
 	p.global_position = wall.pos - Vector2(120, -10)
-	await _hold(["down", "left"], 1)
+	await _hold(["up", "right"], 1)
 	check(not t.hull.hits(t.hull.pos, t.hull.fwd, wall), "không bị kẹt trong xe khác")
 	p.toggle_mount()
 	t.set_physics_process(true)
-	# bấm bản đồ nhỏ ở góc phải thì mở bản đồ lớn, bấm lần nữa thì đóng
-	for want: bool in [true, false]:
-		for down: bool in [true, false]:
-			var click := InputEventMouseButton.new()
-			click.button_index = MOUSE_BUTTON_LEFT
-			click.pressed = down
-			click.position = get_viewport().get_visible_rect().size * Vector2(1, 0) + Vector2(-140, 80)
-			click.global_position = click.position
-			get_viewport().push_input(click, true)
-			await _frames(2)
-		check(_world.hud._map_panel.visible == want and Game.modal == want, "bấm chuột %s bản đồ lớn" % ("mở" if want else "đóng"))
+	# bấm bản đồ nhỏ ở góc phải thì mở bản đồ lớn, bấm M hay nút Đóng thì đóng
+	await _click(get_viewport().get_visible_rect().size * Vector2(1, 0) + Vector2(-140, 80))
+	check(_world.hud._map_panel.visible and Game.modal, "bấm chuột mở bản đồ lớn")
+	await _key(KEY_M)
+	check(not _world.hud._map_panel.visible and not Game.modal, "bấm M đóng bản đồ lớn")
+	await _test_pin()
 	# cửa của mọi công trình phải nhận đúng công trình đó
 	var wrong := 0
 	for b in Game.layout.buildings:
@@ -685,6 +714,57 @@ func _test_traffic() -> void:
 
 
 ## Người đi bộ và khách du lịch: không ai đè lên ai, không ai đi xuyên đồ vật, và phải thật sự đi lại.
+func _click(at: Vector2) -> void:
+	for down: bool in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		ev.global_position = at
+		get_viewport().push_input(ev, true)
+		await _frames(2)
+
+
+func _big_map() -> CityMap:
+	return _world.hud._map_panel.find_children("*", "CityMap", true, false)[0]
+
+
+## Bấm địa điểm trên bản đồ lớn thì GPS dẫn tới đó.
+func _test_pin() -> void:
+	var hud := _world.hud
+	var p := _world.player
+	var l := Game.layout
+	Orders.active.clear()
+	p.global_position = l.home.door
+	await _frames(3)
+	hud.toggle_map()
+	await _frames(3)
+	var map := _big_map()
+	var market: CityLayout.Building = l.buildings.filter(func(b: CityLayout.Building) -> bool: return b.sprite == "market")[0]
+	await _click(map.global_position + map._to_map(Vector2(market.tiles.get_center()) * 16))
+	check(Gps.pin.get("name") == "Chợ Bến Thành" and hud._map_panel.visible and Gps.current()[-1] == market.door, "bấm chợ Bến Thành thì hiện đường tới chợ")
+	# mọi quán có số, bấm trên bản đồ hay ở chú thích đều ra đúng quán đó
+	var wrong := 0
+	var listed := CityMap._listed()
+	for i in listed.size():
+		wrong += int(map.spot_at(map._legend_at(i, listed.size()) + Vector2(20, -3)).get("name") != listed[i].name)
+		var at := map._to_map(Vector2(listed[i].tiles.position * 16) + Vector2(listed[i].tiles.size) * 8)
+		if not Game.vehicles.values().any(func(v: Dictionary) -> bool: return map._to_map(v.pos).distance_to(at) < 12.0):
+			wrong += int(map.spot_at(at).get("name") != listed[i].name)
+	check(wrong == 0, "bấm số hay bấm tên đều chọn đúng quán (%d sai trên %d)" % [wrong, listed.size()])
+	await _click(map.global_position + map._to_map(l.crossing(Vector2i(2, 5)) + Vector2(110, 0)))
+	check(Gps.pin.name == "đường Pasteur", "bấm giữa đường cũng được: " + Gps.pin.name)
+	await _click(map.global_position + map._to_map(l.crossing(Vector2i(2, 5)) + Vector2(110, 0)))
+	check(Gps.pin.is_empty() and Gps.current().is_empty(), "bấm lại thì hủy dẫn đường")
+	Gps.pin = {name = "thử", pos = l.home.door + Vector2(300, 0)}
+	hud.toggle_map()
+	await _frames(3)
+	var led := Gps.current().size() > 1 and hud._trip.visible
+	p.global_position = l.home.door + Vector2(280, 0)
+	await _frames(3)
+	check(led and Gps.pin.is_empty(), "tới nơi thì GPS tự tắt")
+
+
 func _test_crowd() -> void:
 	var strayed := 0.0
 	var pets := {}
@@ -1050,3 +1130,21 @@ func _pet_shots(dir: String) -> void:
 		if a.pet and a.owner == null:
 			await _shot(dir, "84_cat", a.pos + Vector2(24, 24), 9)
 			break
+
+
+## Ảnh chọn điểm đến trên bản đồ. Chạy riêng: --part=mapshots
+func _map_shots(dir: String) -> void:
+	var l := Game.layout
+	Orders.set_online(false)
+	Orders.board.clear()
+	var at := l.crossing(Vector2i(5, 8)) + Vector2(-150, 24)
+	await _shot(dir, "90_before", at, 9)
+	_world.hud.toggle_map()
+	await _shot(dir, "91_map", at, 9)
+	Gps.pin = {name = "Nhà thờ Đức Bà", pos = l.buildings.filter(func(b: CityLayout.Building) -> bool: return b.sprite == "cathedral")[0].door}
+	var move := InputEventMouseMotion.new()
+	move.position = _big_map().global_position + Vector2(420, 330)
+	get_viewport().warp_mouse(move.position)
+	await _shot(dir, "92_pinned", at, 9)
+	_world.hud.toggle_map()
+	await _shot(dir, "93_drive", at, 9)

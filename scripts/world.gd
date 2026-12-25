@@ -407,6 +407,6 @@ func _refresh_vehicles() -> void:
 			_sorted.add_child(_parked[id])
 		var v: VehicleView = _parked[id]
 		v.show_vehicle(id, false)
-		v.face(0)
+		v.face(Game.vehicles[id].get("angle", 0.0))
 		v.position = Iso.snapped_at(Game.vehicles[id].pos)
 		v.visible = id != Game.riding

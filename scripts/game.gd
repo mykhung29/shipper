@@ -76,6 +76,7 @@ func new_game() -> void:
 	riding = ""
 	last_vehicle = "bike"
 	modal = false
+	Gps.pin = {}
 	player_pos = layout.home.door
 	vehicles = {}
 	add_vehicle("bike", layout.home.door + Vector2(20, 2))
@@ -264,6 +265,7 @@ func load_game() -> bool:
 	if data.version != SAVE_VERSION:
 		_move_to_new_map()
 	modal = false
+	Gps.pin = {}
 	return true
 
 

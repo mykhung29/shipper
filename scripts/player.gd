@@ -7,13 +7,14 @@ signal talk(npc: Dictionary)
 
 const MOUNT_RANGE := 26.0
 const DOOR_RANGE := 26.0
+const REVERSE := 50.0  ## tốc độ lùi
 
 var facing := Vector2.RIGHT  ## hướng trên bản đồ phẳng
 var traffic: Traffic
 var crowd: Crowd
 var view := Node2D.new()  ## phần nhìn thấy, World gắn vào lớp sắp xếp trước/sau
 var _walk_time := 0.0
-var _heading := 0.0  ## góc xe đang hiện, quay dần theo facing để thấy xe ôm cua
+var _turn := 0.0  ## tay lái: -1 trái, 1 phải
 var _shape := CircleShape2D.new()
 var _person := PersonView.new("player")
 var _vehicle := VehicleView.new()
@@ -31,6 +32,8 @@ func _ready() -> void:
 	view.add_child(_person)
 	view.add_child(_vehicle)
 	view.add_child(_headlight)
+	if Game.riding:
+		facing = Vector2.from_angle(Game.vehicles[Game.riding].get("angle", 0.0))
 	refresh()
 
 
@@ -46,54 +49,77 @@ func refresh() -> void:
 	_update_view()
 
 
-## Phím theo hướng màn hình. Khi chạy xe trên đường, bấm MỘT phím là xe tự bám theo con đường;
-## bấm hai phím (vd. W+D) thì đi đúng hướng chéo đó để băng qua đường hoặc tấp vào lề.
-func _steer() -> Vector2:
-	var keys := Input.get_vector("left", "right", "up", "down")
-	if keys == Vector2.ZERO:
-		return keys
-	var dir := Iso.from_screen(keys)
-	if not Game.riding or (absf(keys.x) > 0.3 and absf(keys.y) > 0.3):
-		return dir
-	var c := Vector2i(global_position / CityLayout.TILE)
-	if not Game.layout.is_road(c):
-		return dir
-	var along_x := Vector2(signf(dir.x), 0)
-	var along_y := Vector2(0, signf(dir.y))
-	var axis := Game.layout.road_axis(c)
-	if axis == 3:  # giao lộ: chọn hướng không phải quay đầu
-		return along_x if facing.dot(along_x) >= facing.dot(along_y) else along_y
-	return along_x if axis == 1 else along_y
-
-
 func _physics_process(delta: float) -> void:
 	if Game.modal:
 		velocity = Vector2.ZERO
 		return
-	var input := _steer()
-	var speed := Game.WALK_SPEED
-	var accel := 900.0
 	if Game.riding:
-		speed = Game.top_speed(Game.riding)
-		var info: Dictionary = Game.VEHICLES[Game.riding]
-		accel = info.accel if input and input.dot(velocity) >= 0 else info.grip
-		speed *= 1.0 - 0.45 * traffic.crowding(global_position)  # chen giữa dòng xe thì chậm lại
-		if Game.layout.is_offroad(global_position):
-			speed *= 0.65
-		if Game.vehicles[Game.riding].fuel <= 0.0:
-			speed = minf(speed, 45.0)  # hết xăng thì dắt bộ
-	if Game.energy < 15.0:
-		speed *= 0.75
-	velocity = velocity.move_toward(input * speed, accel * delta)
+		_drive(delta)
+	else:
+		_walk(delta)
 	velocity = crowd.collide(traffic.collide(velocity, delta), delta)
 	var before := global_position
 	move_and_slide()
 	Game.player_pos = global_position
 	_consume(global_position.distance_to(before), delta)
+	_update_view()
+
+
+## Đi bộ: phím theo hướng màn hình.
+func _walk(delta: float) -> void:
+	var input := Iso.from_screen(Input.get_vector("left", "right", "up", "down"))
+	velocity = velocity.move_toward(input * Game.WALK_SPEED * (0.75 if Game.energy < 15.0 else 1.0), 900.0 * delta)
 	if input:
 		facing = input
 	_walk_time = _walk_time + delta if input else 0.0
-	_update_view()
+
+
+## Chạy xe: W ga tới theo đầu xe, S thắng rồi lùi, A / D bẻ lái trái / phải.
+func _drive(delta: float) -> void:
+	var info: Dictionary = Game.VEHICLES[Game.riding]
+	var gas := Input.get_axis("down", "up")
+	_turn = Input.get_axis("left", "right")
+	var top := Game.top_speed(Game.riding)
+	top *= 1.0 - 0.45 * traffic.crowding(global_position)  # chen giữa dòng xe thì chậm lại
+	if Game.layout.is_offroad(global_position):
+		top *= 0.65
+	if Game.vehicles[Game.riding].fuel <= 0.0:
+		top = minf(top, 45.0)  # hết xăng thì dắt bộ
+	if Game.energy < 15.0:
+		top *= 0.75
+	if _turn:
+		top = lerpf(top, minf(top, 130.0), absf(_turn))  # ôm cua thì tự nhả ga cho vừa góc đường
+	var speed := velocity.dot(facing)
+	if gas > 0.0:
+		speed = move_toward(speed, top * gas, (info.accel if speed >= 0.0 and speed <= top else info.grip) * delta)
+	elif gas < 0.0:
+		speed = move_toward(speed, minf(REVERSE, top) * gas, (info.grip if speed > 0.0 else info.accel) * delta)
+	else:
+		speed = move_toward(speed, 0.0, info.grip * 0.5 * delta)
+
+	var car := VehicleView.BIG.has(Game.riding)
+	var swing := 0.0
+	if _turn:
+		# xe hai bánh đứng yên vẫn dắt quay đầu được; lùi thì bẻ lái ngược như xe thật
+		var rate := (2.8 if car else 3.2) * minf(absf(speed) / 45.0, 1.0)
+		swing = _turn * maxf(rate, 0.0 if car else 1.8) * (-1.0 if speed < -1.0 else 1.0) * delta
+	elif speed > 20.0:
+		swing = _straighten(delta)
+	if swing and traffic.can_turn(facing.rotated(swing)):
+		facing = facing.rotated(swing).normalized()
+	velocity = facing * speed
+	Game.vehicles[Game.riding].angle = facing.angle()
+
+
+## Thả tay lái trên đường thì xe tự chỉnh cho song song với đường, khỏi phải canh từng chút.
+func _straighten(delta: float) -> float:
+	var axis := Game.layout.road_axis(Vector2i(global_position / CityLayout.TILE))
+	if axis == 0:
+		return 0.0
+	var off := angle_difference(facing.angle(), snappedf(facing.angle(), PI / 2))
+	if absf(off) > 0.5 or (axis != 3 and (absf(facing.x) > absf(facing.y)) != (axis == 1)):
+		return 0.0
+	return clampf(off, -1.6 * delta, 1.6 * delta)
 
 
 func _consume(distance: float, delta: float) -> void:
@@ -115,9 +141,7 @@ func _update_view() -> void:
 	view.position = Iso.snapped_at(global_position)
 	var dir := Iso.dir8(facing)
 	_person.pose(dir, int(_walk_time * 8) % 4)
-	var off := angle_difference(_heading, facing.angle())
-	_heading = facing.angle() if absf(off) < 0.12 else _heading + signf(off) * 0.12
-	_vehicle.face(_heading, int(signf(off)) if absf(off) > 0.2 and velocity.length() > 30 else 0)
+	_vehicle.face(facing.angle(), int(signf(_turn)) if velocity.dot(facing) > 40.0 else 0)
 	_headlight.position = Iso.at(facing * (34.0 if Game.riding else 0.0)) - Vector2(0, 10)
 	_headlight.texture_scale = 1.2 if Game.riding else 0.7
 	_headlight.enabled = Game.is_night()
@@ -151,6 +175,8 @@ func toggle_mount() -> void:
 		global_position = Game.vehicles[id].pos
 		Game.riding = id
 		Game.last_vehicle = id
+		facing = Vector2.from_angle(Game.vehicles[id].get("angle", 0.0))  # đầu xe quay đâu thì giữ nguyên đó
+		_turn = 0.0
 	velocity = Vector2.ZERO
 	refresh()
 	Game.vehicles_changed.emit()
@@ -205,7 +231,7 @@ func hint() -> String:
 			parts.append("[E] %s" % b.name)
 	if Game.riding:
 		if velocity.length() < 5:
-			parts.append("[F] Xuống xe")
+			parts.append("[W] Ga   [S] Thắng, lùi   [A] [D] Quẹo     [F] Xuống xe")
 	else:
 		var v := nearby_vehicle()
 		if v:

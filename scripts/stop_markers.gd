@@ -35,12 +35,17 @@ func _draw() -> void:
 		_tri(p + Vector2(0, 11), Vector2.DOWN, 12, DARK)
 		_tri(p + Vector2(0, 8), Vector2.DOWN, 8, color)
 	var now := Orders.current()
-	var goal := Orders.stop_of(now).door if now else here
+	var goal: Vector2 = Gps.pin.pos if Gps.pin else (Orders.stop_of(now).door if now else here)
+	var tint := Color("5cb8ff") if Gps.pin else (DROP if now and now.picked else PICK)
+	if Gps.pin:  # ghim xanh ở nơi đã chọn trên bản đồ
+		var top := Iso.at(goal) + Vector2(0, -44 + bob)
+		_tri(top + Vector2(0, 11), Vector2.DOWN, 12, DARK)
+		_tri(top + Vector2(0, 8), Vector2.DOWN, 8, tint)
 	if goal.distance_to(here) > 60:
 		var c := Iso.at(here)
 		var dir := (Iso.at(goal) - c).normalized() * Vector2(1, 0.6)
 		_tri(c + dir * 50, dir.normalized(), 10, DARK)
-		_tri(c + dir * 47.5, dir.normalized(), 6.5, DROP if now.picked else PICK)
+		_tri(c + dir * 47.5, dir.normalized(), 6.5, tint)
 
 
 ## Xe đang đậu: biểu tượng nhún trên xe. Chiếc vừa dùng mà ở ngoài tầm nhìn thì có thêm dấu quanh người

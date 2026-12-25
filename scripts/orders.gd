@@ -240,6 +240,7 @@ func accept(id: int) -> bool:
 	o.cook = Game.minutes + randf_range(COOK.x, COOK.y)
 	board.remove_at(i)
 	active.append(o)
+	Gps.pin = {}  # nhận đơn thì GPS chuyển sang dẫn đơn
 	Sfx.play("click")
 	changed.emit()
 	return true

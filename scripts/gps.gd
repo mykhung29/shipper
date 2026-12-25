@@ -3,6 +3,7 @@ class_name Gps
 
 const METERS := 10.0 / CityLayout.TILE  ## một ô phố tính là 10 m, như trên app
 
+static var pin: Dictionary = {}  ## nơi người chơi tự chọn trên bản đồ {name, pos}; có thì dẫn tới đây trước, xong mới tới đơn
 static var _net: AStar2D
 static var _edges: Array = []  ## [id đầu, id cuối]
 static var _path := PackedVector2Array()
@@ -76,13 +77,13 @@ static func length(path: PackedVector2Array) -> float:
 	return sum
 
 
-## Đường tới điểm kế tiếp của đơn đang dẫn; rỗng nếu không có đơn nào.
+## Đường tới nơi đã chọn trên bản đồ, không có thì tới điểm kế tiếp của đơn đang dẫn; rỗng nếu không có gì.
 static func current() -> PackedVector2Array:
 	var o := Orders.current()
-	if o.is_empty():
+	if o.is_empty() and pin.is_empty():
 		_to = Vector2.INF
 		return PackedVector2Array()
-	var goal := Orders.stop_of(o).door
+	var goal: Vector2 = pin.pos if pin else Orders.stop_of(o).door
 	if goal != _to or Game.player_pos.distance_squared_to(_from) > 36.0:
 		_to = goal
 		_from = Game.player_pos

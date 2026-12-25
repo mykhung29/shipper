@@ -19,6 +19,7 @@ const MAJOR := {
 }
 
 const MINI := 176.0  ## cạnh của bản đồ nhỏ
+const ARRIVED := 40.0  ## lại gần chừng này là coi như tới nơi
 const LEGEND := 366.0  ## bề ngang phần chú thích của bản đồ lớn
 
 var px := 1.5  ## số px cho mỗi ô
@@ -35,7 +36,9 @@ func _init(scale_px: float, is_big: bool) -> void:
 	big = is_big
 	custom_minimum_size = Vector2(Game.layout.size) * px + Vector2(LEGEND, 0) if is_big else Vector2(MINI, MINI)
 	clip_contents = true
-	mouse_filter = MOUSE_FILTER_IGNORE
+	mouse_filter = MOUSE_FILTER_STOP if is_big else MOUSE_FILTER_IGNORE
+	if is_big:
+		mouse_default_cursor_shape = CURSOR_POINTING_HAND
 
 
 ## Các địa điểm có tên, đánh số trên bản đồ lớn.
@@ -60,6 +63,86 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 
 
+## Bấm vào đâu trên bản đồ lớn thì GPS dẫn tới đó; bấm lại đúng chỗ đang dẫn thì hủy.
+func _gui_input(event: InputEvent) -> void:
+	if not big or not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	accept_event()
+	var spot := spot_at(event.position)
+	if spot.is_empty():
+		return
+	Sfx.play("click")
+	if Gps.pin and Gps.pin.pos.distance_to(spot.pos) < 24.0:
+		Gps.pin = {}
+	elif Game.player_pos.distance_to(spot.pos) < ARRIVED:
+		Game.toast.emit("Bạn đang ở ngay %s rồi." % spot.name, "info")
+	else:
+		Gps.pin = spot
+
+
+## Địa điểm nằm dưới con trỏ: {name, pos}. Ưu tiên chú thích, xe đậu, quán và địa danh, rồi tới nhà dân, đường phố.
+func spot_at(at: Vector2) -> Dictionary:
+	var listed := _listed()
+	if at.x > size.x - LEGEND:
+		for i in listed.size():
+			if Rect2(_legend_at(i, listed.size()) + Vector2(-4, -15), Vector2(LEGEND / 2 - 6, 19)).has_point(at):
+				return {name = listed[i].name, pos = listed[i].door}
+		return {}
+	var world := at / px * CityLayout.TILE
+	for id: String in Game.vehicles:
+		if id != Game.riding and _to_map(Game.vehicles[id].pos).distance_to(at) < 11.0:
+			return {name = Game.VEHICLES[id].name, pos = Game.vehicles[id].pos}
+	var best: CityLayout.Building = null
+	var best_d := 11.0
+	for b in places():
+		var box := Rect2(b.tiles.position * 16, b.tiles.size * 16)
+		var d := 0.0 if box.has_point(world) else _to_map(box.get_center()).distance_to(at)
+		if d < best_d:
+			best = b
+			best_d = d
+	var tile := Vector2i(world / CityLayout.TILE)
+	if best == null:
+		for b in Game.layout.buildings:
+			if b.tiles.has_point(tile):
+				best = b
+	if best:
+		return {name = best.name if best.kind != "resident" else "nhà %s, %s" % [best.name, best.address], pos = best.door}
+	if not Game.layout.in_bounds(tile) or Game.layout.is_solid(tile) or Game.layout.tile(tile) in [CityLayout.T.WATER, CityLayout.T.WATER2]:
+		return {}
+	var street := Game.layout.street_at(world)
+	return {name = "đường " + street if street else Game.layout.district_at(world), pos = world}
+
+
+## Các nơi có số trên bản đồ lớn, theo thứ tự chú thích.
+static func _listed() -> Array[CityLayout.Building]:
+	return places().filter(func(b: CityLayout.Building) -> bool: return not MAJOR.has(b.sprite))
+
+
+func _legend_at(i: int, count: int) -> Vector2:
+	@warning_ignore("integer_division")
+	var rows := (count + 1) / 2
+	@warning_ignore("integer_division")
+	return Vector2(size.x - LEGEND + 12 + i / rows * (LEGEND / 2 - 2), 14 + i % rows * minf(19.0, size.y / rows))
+
+
+## Chỗ đang trỏ chuột: khoanh tròn và ghi tên.
+func _draw_hover(font: Font) -> void:
+	var mouse := get_local_mouse_position()
+	if not Rect2(Vector2.ZERO, size).has_point(mouse):
+		return
+	var spot := spot_at(mouse)
+	if spot.is_empty():
+		return
+	var p := _to_map(spot.pos)
+	draw_arc(p, 9.0, 0, TAU, 24, UiKit.EDGE, 5.0)
+	draw_arc(p, 9.0, 0, TAU, 24, UiKit.YELLOW, 2.5)
+	var words: String = spot.name
+	var w := _width(font, words, 16)
+	var at := Vector2(clampf(p.x - w / 2, 6, size.x - w - 6), p.y - 16 if p.y > 40 else p.y + 30)
+	draw_rect(Rect2(at + Vector2(-5, -15), Vector2(w + 10, 21)), UiKit.EDGE)
+	draw_string(font, at, words, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, UiKit.YELLOW)
+
+
 func _draw() -> void:
 	_offset = Vector2.ZERO if big else (Game.player_pos / CityLayout.TILE * px - size / 2).clamp(Vector2.ZERO, Vector2(Game.layout.size) * px - size)
 	draw_texture_rect(_tex, Rect2(-_offset, Vector2(Game.layout.size) * px), false)
@@ -79,6 +162,9 @@ func _draw() -> void:
 	for id: String in Game.vehicles:
 		if id != Game.riding:
 			_bike(id)
+	if Gps.pin:  # nơi đã chọn: ghim xanh
+		_dot(Gps.pin.pos, r + 2, Color.WHITE)
+		_dot(Gps.pin.pos, r, Color("2f8fff"))
 	if Game.player_pos.distance_to(_was) > 0.5:
 		_heading = _was.direction_to(Game.player_pos)
 		_was = Game.player_pos
@@ -86,6 +172,8 @@ func _draw() -> void:
 	for k: Array in [[r + 5, UiKit.EDGE], [r + 3, Color.WHITE], [r, Color("4a90e0")]]:  # mũi tên chỉ hướng đang đi
 		var f: Vector2 = _heading * k[0]
 		draw_colored_polygon(PackedVector2Array([me + f * 1.3, me - f * 0.8 + f.orthogonal() * 0.9, me - f * 0.3, me - f * 0.8 - f.orthogonal() * 0.9]), k[1])
+	if big:
+		_draw_hover(get_theme_default_font())
 
 
 ## Chỗ đậu xe. Trên bản đồ nhỏ, chiếc vừa dùng luôn hiện: ở xa thì ghim vào mép.
@@ -106,7 +194,8 @@ func _bike(id: String) -> void:
 ## Mốc lớn ghi tên thẳng lên bản đồ, quán xá đánh số và chú thích ở cột bên phải, tên đường nằm dọc theo đường.
 func _draw_names(font: Font) -> void:
 	var taken: Array[Vector2] = []  # các điểm đã có chữ, để tên đường né ra
-	var listed: Array[CityLayout.Building] = []
+	var listed := _listed()
+	var number := 0
 	for b in places():
 		var at := _to_map(Vector2(b.tiles.position * 16) + Vector2(b.tiles.size) * 8)
 		if MAJOR.has(b.sprite):
@@ -115,16 +204,13 @@ func _draw_names(font: Font) -> void:
 			for x in range(0, int(w) + 1, 8):
 				taken.append(at + Vector2(x - w / 2, 0))
 		else:
-			listed.append(b)
-			var n := str(listed.size())
+			number += 1
+			var n := str(number)
 			_text(font, at + Vector2(-_width(font, n, 13) / 2, 4), n, 13, UiKit.INK)
 			taken.append(at)
 	_draw_streets(font, taken)
-	@warning_ignore("integer_division")
-	var rows := (listed.size() + 1) / 2
 	for i in listed.size():
-		@warning_ignore("integer_division")
-		var at := Vector2(size.x - LEGEND + 12 + i / rows * (LEGEND / 2 - 2), 14 + i % rows * minf(19.0, size.y / rows))
+		var at := _legend_at(i, listed.size())
 		draw_circle(at + Vector2(3, -4), 3.5, KINDS[listed[i].kind])
 		_text(font, at + Vector2(10, 0), "%d. %s" % [i + 1, listed[i].name], 13, UiKit.INK)
 

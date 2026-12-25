@@ -6,13 +6,13 @@ Mô phỏng đời shipper ở Sài Gòn thu nhỏ. Ý tưởng: `idea.md`, ti�
 
 | Phím | Việc |
 |---|---|
-| WASD / mũi tên | Di chuyển theo hướng màn hình. Chạy xe: giữ một phím để bám theo đường, hai phím để tấp lề |
+| WASD / mũi tên | Đi bộ: theo hướng màn hình. Chạy xe: W ga tới theo đầu xe, S thắng rồi lùi, A / D quẹo trái / phải |
 | E | Lấy hàng, giao hàng, vào cửa hàng / nhà, nói chuyện |
 | F | Lên / xuống xe |
 | Y / N | Nhận / từ chối đơn vừa báo |
 | Tab | Điện thoại: bật/tắt từng dịch vụ, đơn mới, đơn đang chạy, dẫn đường, thu nhập |
 | B | Shop: mua xe, quần áo (cũng mở được ở tiệm xe, Thời Trang Mơ, chợ Bến Thành) |
-| M, hoặc bấm bản đồ nhỏ góc phải | Mở / đóng bản đồ lớn |
+| M, hoặc bấm bản đồ nhỏ góc phải | Mở / đóng bản đồ lớn. Bấm vào chỗ nào trên bản đồ lớn thì GPS dẫn tới đó, bấm lại để hủy |
 | Lăn chuột | Phóng to / thu nhỏ |
 | Esc | Menu, lưu game |
 

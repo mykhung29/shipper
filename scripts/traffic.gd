@@ -129,6 +129,7 @@ func _update_hull() -> void:
 			b.set_size(VehicleView.half_size(id))
 			_left_parked[id] = b
 		_left_parked[id].pos = Game.vehicles[id].pos if id != Game.riding else Vector2(-9999, -9999)
+		_left_parked[id].fwd = Vector2.from_angle(Game.vehicles[id].get("angle", 0.0))
 
 
 ## Vận tốc người chơi sau khi va chạm với xe cộ: chạm thì trượt dọc thân xe, không trượt được thì đứng lại.
@@ -153,6 +154,11 @@ func collide(v: Vector2, delta: float) -> Vector2:
 		if w.length() > 1.0 and _wall_of(w, delta, close) == null:
 			return w
 	return Vector2.ZERO
+
+
+## Bẻ lái sang hướng f có quẹt vào xe kế bên không.
+func can_turn(f: Vector2) -> bool:
+	return not agents.any(func(a: Agent) -> bool: return a.active and hull.hits(hull.pos, f, a) and not hull.hits(hull.pos, hull.fwd, a))
 
 
 func _wall_of(v: Vector2, delta: float, close: Array[Agent]) -> Agent:
